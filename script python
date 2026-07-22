@@ -1,0 +1,191 @@
+import numpy as np
+import pandas as pd
+import pyreadr
+import matplotlib.pyplot as plt
+
+from scipy.spatial.distance import pdist, squareform
+from scipy.cluster.hierarchy import linkage, dendrogram, fcluster
+
+
+# =========================================================
+# 1. Chargement des données
+# =========================================================
+result = pyreadr.read_r('data/kenya.rds')
+kenya = result['kenya']
+
+# Séparation des identifiants et des variables numériques
+counties = kenya.iloc[:, 0]
+X = kenya.iloc[:, 1:].astype(float)
+
+
+# =========================================================
+# 2. Normalisation
+# =========================================================
+def normalized_std(x):
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    return np.sqrt((n - 1) / n) * np.std(x, ddof=1)
+
+scales = X.apply(normalized_std, axis=0)
+X_scaled = X.div(scales, axis=1)
+X_scaled.index = counties
+
+
+# =========================================================
+# 3. Matrice des distances
+# =========================================================
+dist_matrix = squareform(pdist(X_scaled, metric='euclidean'))
+dist_df = pd.DataFrame(
+    dist_matrix,
+    index=X_scaled.index,
+    columns=X_scaled.index
+)
+
+
+# =========================================================
+# 4. Classification hiérarchique (Ward)
+# =========================================================
+hierarchy = linkage(X_scaled.values, method='ward')
+
+
+# =========================================================
+# 5. Dendrogramme
+# =========================================================
+plt.figure(figsize=(12, 6))
+
+dendrogram(
+    hierarchy,
+    labels=X_scaled.index,
+    leaf_rotation=90
+)
+
+plt.title('Dendrogramme - Classification hiérarchique')
+plt.ylabel('Distance')
+plt.tight_layout()
+
+plt.savefig(
+    'results/dendrogramme.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.close()
+
+
+# =========================================================
+# 6. Évaluation du nombre de clusters
+# =========================================================
+X_array = X_scaled.values
+n, p = X_array.shape
+
+# Inertie totale
+X_centered = X_array - X_array.mean(axis=0)
+SQTot = np.sum(X_centered ** 2)
+
+RSQ = np.zeros(n)
+
+for k in range(1, n + 1):
+
+    labels = fcluster(hierarchy, k, criterion='maxclust')
+
+    means_by_cluster = (
+        pd.DataFrame(X_array)
+        .assign(cluster=labels)
+        .groupby('cluster')
+        .mean()
+        .values
+    )
+
+    global_mean = X_array.mean(axis=0)
+    sizes = np.bincount(labels)[1:]
+
+    inter = np.sum(
+        sizes[:, None] * (means_by_cluster - global_mean) ** 2
+    )
+
+    RSQ[k - 1] = inter / SQTot
+
+# SPRSQ
+SPRSQ = RSQ[1:] - RSQ[:-1]
+
+# PSF
+PSF = np.zeros(n - 1)
+
+for k in range(2, n + 1):
+    labels = fcluster(hierarchy, k, criterion='maxclust')
+
+    intra = 0
+    inter = 0
+
+    for c in np.unique(labels):
+        cluster_data = X_array[labels == c]
+        cluster_mean = cluster_data.mean(axis=0)
+
+        intra += np.sum((cluster_data - cluster_mean) ** 2)
+
+        inter += len(cluster_data) * np.sum(
+            (cluster_mean - X_array.mean(axis=0)) ** 2
+        )
+
+    PSF[k - 2] = (inter / (k - 1)) / (intra / (n - k))
+
+
+# =========================================================
+# 7. Visualisation des critères
+# =========================================================
+kmax = 10
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+
+# RSQ
+axes[0].plot(range(1, kmax + 1), RSQ[:kmax], marker='o')
+axes[0].set_title('RSQ')
+axes[0].set_xlabel('Nombre de clusters')
+axes[0].grid(True)
+
+# SPRSQ
+axes[1].plot(range(2, kmax + 1), SPRSQ[:kmax - 1], marker='o')
+axes[1].set_title('SPRSQ')
+axes[1].set_xlabel('Nombre de clusters')
+axes[1].grid(True)
+
+# PSF
+axes[2].plot(range(2, kmax + 1), PSF[:kmax - 1], marker='o')
+axes[2].set_title('PSF')
+axes[2].set_xlabel('Nombre de clusters')
+axes[2].grid(True)
+
+plt.tight_layout()
+
+plt.savefig(
+    'results/rsq_sprsq_psf.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.close()
+
+
+# =========================================================
+# 8. Partition finale
+# =========================================================
+k_optimal = 5
+
+final_labels = fcluster(
+    hierarchy,
+    k_optimal,
+    criterion='maxclust'
+)
+
+clusters = pd.DataFrame({
+    'County': counties,
+    'Cluster': final_labels
+})
+
+clusters.to_csv(
+    'results/clusters_5.csv',
+    index=False
+)
+
+print('Analyse terminée.')
+print('Résultats enregistrés dans le dossier results/.')
