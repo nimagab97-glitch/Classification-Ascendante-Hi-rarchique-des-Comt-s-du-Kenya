@@ -64,10 +64,9 @@ pip install -r requirements.txt
 python src/cah_analysis.py
 ```
 
-Les figures et les résultats sont automatiquement enregistrés dans le dossier `results/`.
+
 
 ## Auteur
 
 **Bourama Nimaga**
 Master 2 Data Science — Aix-Marseille Université
-Recherche d’une alternance en Data Science / IA / Machine Learning à partir de septembre 2026.
